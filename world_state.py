@@ -1,4 +1,3 @@
-# Shared data structures for the ecosystem
 import math
 import random
 from collections import deque
@@ -6,15 +5,12 @@ import config
 
 
 class Obstacle:
-    def __init__(self, x, z, radius, obs_type="rock", variant=None):
+    def __init__(self, x, z, radius, obs_type="rock"):
         self.x = x
         self.z = z
         self.radius = radius
-        self.type = obs_type  # "rock" or "tree"
-        if variant is None:
-            self.variant = random.choice(["pine", "oak"]) if obs_type == "tree" else "boulder"
-        else:
-            self.variant = variant
+        self.type = obs_type
+        self.variant = random.choice(["pine", "oak"]) if obs_type == "tree" else "boulder"
         self.rotation = random.uniform(0.0, 360.0)
         self.sway_phase = random.uniform(0.0, 2.0 * math.pi)
 
@@ -26,10 +22,9 @@ class Food:
         self.radius = config.FOOD_RADIUS
         self.energy_value = config.FOOD_ENERGY_GAIN
         self.alive = True
-        self.remain = True  # kept in sync with alive for backwards compatibility
         self.rotation = random.uniform(0.0, 360.0)
         self.bob_phase = random.uniform(0.0, 2.0 * math.pi)
-        self.spawn_anim = 0.05  # smoothly animates up to 1.0
+        self.spawn_anim = 0.05
 
 
 class GrassPatch:
@@ -64,17 +59,17 @@ class Particle:
 
 
 class Agent:
-    _next_id = 1  # Track total agent counts
+    _next_id = 1
 
     def __init__(self, species, x, z, generation=1):
         self.id = Agent._next_id
         Agent._next_id += 1
 
-        self.species = species  # "predator" or "prey"
+        self.species = species
         self.generation = generation
         self.x = x
         self.z = z
-        self.angle = random.uniform(0, 2 * math.pi)  # starting facing direction in radians
+        self.angle = random.uniform(0.0, 2.0 * math.pi)
 
         if species == "predator":
             self.radius = config.PREDATOR_RADIUS
@@ -88,7 +83,6 @@ class Agent:
             self.vision_angle = math.radians(config.PREY_VISION_ANGLE)
 
         self.speed = self.base_speed
-        self.health = 100.0
         self.energy = config.MAX_ENERGY
         self.alive = True
         self.age = 0.0
@@ -96,18 +90,16 @@ class Agent:
         self.captures = 0
         self.food_eaten = 0
 
-        # Animation & trail history
-        self.anim_phase = random.uniform(0, 2 * math.pi)
-        self.turn_rate = 0.0       # smoothed turning velocity for body banking
-        self.head_yaw = 0.0        # radians, local head look left/right
-        self.head_pitch = 0.0      # radians, local head tilt (grazing/stalking)
-        self.eat_anim_timer = 0.0  # > 0 while grazing
-        self.attack_anim_timer = 0.0  # > 0 during predator capture lunge
-        self.spawn_anim = 0.15     # smoothly scales up to 1.0
+        self.anim_phase = random.uniform(0.0, 2.0 * math.pi)
+        self.turn_rate = 0.0
+        self.head_yaw = 0.0
+        self.head_pitch = 0.0
+        self.eat_anim_timer = 0.0
+        self.attack_anim_timer = 0.0
+        self.spawn_anim = 0.15
         self.step_dust_timer = 0.0
         self.trail = deque(maxlen=45)
 
-        # Perception & RL memory
         self.perception = {
             "nearest_predator": None,
             "nearest_prey": None,
@@ -137,7 +129,6 @@ class WorldState:
         self.particles = []
         self.pond = None
 
-        # Simulation controls & visual toggles
         self.paused = False
         self.sim_speed = 1.0
         self.show_vision = True
@@ -145,8 +136,8 @@ class WorldState:
         self.show_health_bars = True
         self.follow_selected = False
         self.day_cycle_enabled = False
-        self.time_of_day = 0.24  # 0.0=sunrise, 0.25=bright midday, 0.5=sunset, 0.75=moonlight
-        self.spawn_mode = "food"  # "food", "prey", or "predator"
+        self.time_of_day = 0.24
+        self.spawn_mode = "food"
         self.selected_agent = None
 
         self.elapsed_time = 0.0
@@ -157,8 +148,6 @@ class WorldState:
         self.total_food_eaten = 0
         self.total_births = 0
         self.max_generation = 1
-
-        # Population history for live graph: (predators, prey, food)
         self.pop_history = deque(maxlen=160)
 
         self.reset()
@@ -183,12 +172,9 @@ class WorldState:
         self.total_births = 0
         self.max_generation = 1
 
-        # Scenic meadow pond (shallow reflective feature off-center)
         self.pond = WaterPond(-6.5, 5.5, 4.4, 3.1)
-
         limit = config.WORLD_HALF_SIZE - 3.5
 
-        # Spawn obstacles (well-spaced mix of pine trees, oak trees, and mossy rocks)
         for i in range(config.INITIAL_OBSTACLES):
             obs_type = "tree" if i % 3 != 2 else "rock"
             radius = random.uniform(1.15, 1.85) if obs_type == "tree" else random.uniform(1.0, 1.75)
@@ -196,7 +182,6 @@ class WorldState:
             for _ in range(40):
                 x = random.uniform(-limit, limit)
                 z = random.uniform(-limit, limit)
-                # Keep clear of the pond and other obstacles
                 if self.in_pond(x, z, margin=radius + 1.2):
                     continue
                 if any(math.hypot(x - o.x, z - o.z) < (radius + o.radius + 2.6) for o in self.obstacles):
@@ -207,29 +192,24 @@ class WorldState:
             if not placed:
                 self.obstacles.append(Obstacle(random.uniform(-limit, limit), random.uniform(-limit, limit), radius, obs_type))
 
-        # Scatter decorative swaying grass tufts across the meadow
         grass_limit = config.WORLD_HALF_SIZE - 1.8
         for _ in range(config.GRASS_PATCH_COUNT):
             gx = random.uniform(-grass_limit, grass_limit)
             gz = random.uniform(-grass_limit, grass_limit)
-            if self.in_pond(gx, gz, margin=0.6):
-                continue
-            self.grass_patches.append(
-                GrassPatch(gx, gz, random.uniform(0.75, 1.35), random.uniform(0.0, 360.0))
-            )
+            if not self.in_pond(gx, gz, margin=0.6):
+                self.grass_patches.append(
+                    GrassPatch(gx, gz, random.uniform(0.75, 1.35), random.uniform(0.0, 360.0))
+                )
 
-        # Spawn food
         for _ in range(config.INITIAL_FOOD):
             self.spawn_food_random(instant=True)
 
-        # Spawn prey
         for _ in range(config.INITIAL_PREY):
             x, z = self.random_free_spot()
             a = Agent("prey", x, z, generation=1)
             a.spawn_anim = 1.0
             self.prey.append(a)
 
-        # Spawn predators
         for _ in range(config.INITIAL_PREDATORS):
             x, z = self.random_free_spot()
             a = Agent("predator", x, z, generation=1)
@@ -258,10 +238,10 @@ class WorldState:
 
     def spawn_food_random(self, instant=False):
         x, z = self.random_free_spot()
-        f = Food(x, z)
+        food = Food(x, z)
         if instant:
-            f.spawn_anim = 1.0
-        self.foods.append(f)
+            food.spawn_anim = 1.0
+        self.foods.append(food)
 
     def spawn_particles(self, x, y, z, color, count=8, speed=2.2, life=0.65, size=0.14):
         if len(self.particles) >= config.MAX_PARTICLES:
@@ -270,11 +250,17 @@ class WorldState:
         for _ in range(allowed):
             ang = random.uniform(0.0, 2.0 * math.pi)
             spd = random.uniform(speed * 0.35, speed)
-            vx = math.cos(ang) * spd
-            vz = math.sin(ang) * spd
-            vy = random.uniform(speed * 0.45, speed * 1.15)
-            p_life = random.uniform(life * 0.65, life * 1.15)
-            self.particles.append(Particle(x, y, z, vx, vy, vz, color, size=size, life=p_life))
+            self.particles.append(
+                Particle(
+                    x, y, z,
+                    math.cos(ang) * spd,
+                    random.uniform(speed * 0.45, speed * 1.15),
+                    math.sin(ang) * spd,
+                    color,
+                    size=size,
+                    life=random.uniform(life * 0.65, life * 1.15),
+                )
+            )
 
     def record_history(self, dt):
         self.history_timer += dt

@@ -1,31 +1,26 @@
-# perception_and_ui.py — Perception, Energy/Food Loop, 3D Ground Overlays & 2D HUD
-# Uses strictly OpenGL/GLU/GLUT calls present in 3D_OpenGL_Intro.py.
 import math
 from OpenGL.GL import *
 from OpenGL.GLU import *
 from OpenGL.GLUT import *
 
 import config
-import renderer
 from rl_brain import ACTION_NAMES
 
 
 def _in_vision_cone(agent, tx, tz):
-    """Checks if point (tx, tz) is inside the agent's vision radius and field-of-view angle."""
     dx = tx - agent.x
     dz = tz - agent.z
     dist = math.hypot(dx, dz)
     if dist > agent.vision_range or dist < 0.0001:
         return None
     angle_to_target = math.atan2(dz, dx)
-    diff = (angle_to_target - agent.angle + math.pi) % (2 * math.pi) - math.pi
+    diff = (angle_to_target - agent.angle + math.pi) % (2.0 * math.pi) - math.pi
     if abs(diff) <= agent.vision_angle * 0.5:
         return dist
     return None
 
 
 def update_perception(world):
-    """Update what each living animal currently sees inside its vision cone."""
     limit = config.WORLD_HALF_SIZE - 2.5
 
     for agent in world.all_agents():
@@ -77,7 +72,6 @@ def update_perception(world):
 
 
 def update_food_and_energy(world, dt):
-    """Drain energy, animate food pop-in, let prey eat food, handle starvation, and respawn food."""
     for food in world.foods:
         if food.spawn_anim < 1.0:
             food.spawn_anim = min(1.0, food.spawn_anim + dt * 2.8)
@@ -92,11 +86,7 @@ def update_food_and_energy(world, dt):
             agent.alive = False
             agent.step_reward -= 50.0
             world.total_starvations += 1
-            world.spawn_particles(
-                agent.x, 0.5, agent.z,
-                color=(0.74, 0.74, 0.80),
-                count=8, speed=1.4, life=0.75, size=0.14,
-            )
+            world.spawn_particles(agent.x, 0.5, agent.z, (0.74, 0.74, 0.80), count=8, speed=1.4, life=0.75, size=0.14)
 
     for prey in world.prey:
         if not prey.alive:
@@ -106,17 +96,12 @@ def update_food_and_energy(world, dt):
                 continue
             if math.hypot(prey.x - food.x, prey.z - food.z) < (prey.radius + food.radius + 0.15):
                 food.alive = False
-                food.remain = False
                 prey.energy = min(config.MAX_ENERGY, prey.energy + food.energy_value)
                 prey.step_reward += 45.0
                 prey.eat_anim_timer = 1.0
                 prey.food_eaten += 1
                 world.total_food_eaten += 1
-                world.spawn_particles(
-                    food.x, 0.45, food.z,
-                    color=(0.98, 0.84, 0.22),
-                    count=10, speed=2.2, life=0.65, size=0.12,
-                )
+                world.spawn_particles(food.x, 0.45, food.z, (0.98, 0.84, 0.22), count=10, speed=2.2, life=0.65, size=0.12)
                 break
 
     world.foods = [f for f in world.foods if f.alive]
@@ -128,24 +113,12 @@ def update_food_and_energy(world, dt):
             world.spawn_food_random()
 
 
-# ---------------------------------------------------------------------------
-# 3D Ground Overlays (drawn with GL_TRIANGLES & GL_QUADS, blended in Python)
-# ---------------------------------------------------------------------------
-def _blend_rgb(base, tint, alpha):
-    inv = 1.0 - alpha
-    return (
-        base[0] * inv + tint[0] * alpha,
-        base[1] * inv + tint[1] * alpha,
-        base[2] * inv + tint[2] * alpha,
-    )
-
-
 def _draw_ground_ribbon(x0, z0, x1, z1, y, half_w, col):
     dx, dz = x1 - x0, z1 - z0
-    l = math.hypot(dx, dz)
-    if l < 1e-5:
+    length = math.hypot(dx, dz)
+    if length < 1e-5:
         return
-    nx, nz = -dz / l * half_w, dx / l * half_w
+    nx, nz = -dz / length * half_w, dx / length * half_w
     glColor3f(*col)
     glVertex3f(x0 - nx, y, z0 - nz)
     glVertex3f(x0 + nx, y, z0 + nz)
@@ -154,64 +127,66 @@ def _draw_ground_ribbon(x0, z0, x1, z1, y, half_w, col):
 
 
 def draw_vision_and_trails(world, lighting):
-    """Draw sleek vision-cone wedges, movement trails, selection ring, and target sightlines."""
+    glEnable(GL_BLEND)
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+
+    # Translucent vision cones
+    glBegin(GL_TRIANGLES)
+    for agent in world.all_agents():
+        is_sel = (world.selected_agent is agent)
+        if not (world.show_vision or is_sel):
+            continue
+
+        alpha = 0.28 if is_sel else 0.11
+        if agent.species == "predator":
+            glColor4f(1.0, 0.25, 0.18, alpha)
+        else:
+            glColor4f(0.22, 0.92, 0.45, alpha)
+
+        half_fov = agent.vision_angle * 0.5
+        steps = 14
+        for i in range(steps):
+            a0 = agent.angle - half_fov + (agent.vision_angle * i / steps)
+            a1 = agent.angle - half_fov + (agent.vision_angle * (i + 1) / steps)
+            glVertex3f(agent.x, 0.05, agent.z)
+            glVertex3f(agent.x + math.cos(a0) * agent.vision_range, 0.05, agent.z + math.sin(a0) * agent.vision_range)
+            glVertex3f(agent.x + math.cos(a1) * agent.vision_range, 0.05, agent.z + math.sin(a1) * agent.vision_range)
+    glEnd()
+
+    # Movement trails, selection ring, and target sightlines
     glBegin(GL_QUADS)
     for agent in world.all_agents():
         is_sel = (world.selected_agent is agent)
 
-        # 1. Vision cone perimeter wedge (two side rays + curved front arc — never occludes pond!)
-        if world.show_vision or is_sel:
-            col = (1.0, 0.32, 0.22) if agent.species == "predator" else (0.35, 0.96, 0.56)
-            if not is_sel:
-                # Subtle softer tint for unselected agents
-                col = (col[0] * 0.80, col[1] * 0.82, col[2] * 0.80)
-            hw = 0.08 if is_sel else 0.045
-            half_fov = agent.vision_angle * 0.5
-            r = agent.vision_range
-            a_left = agent.angle - half_fov
-            a_right = agent.angle + half_fov
-
-            # Left & right FOV boundary beams
-            _draw_ground_ribbon(agent.x, agent.z, agent.x + math.cos(a_left) * r, agent.z + math.sin(a_left) * r, 0.045, hw, col)
-            _draw_ground_ribbon(agent.x, agent.z, agent.x + math.cos(a_right) * r, agent.z + math.sin(a_right) * r, 0.045, hw, col)
-
-            # Curved front FOV arc
-            steps = 8 if is_sel else 6
-            for i in range(steps):
-                a0 = a_left + (agent.vision_angle * i / steps)
-                a1 = a_left + (agent.vision_angle * (i + 1) / steps)
-                _draw_ground_ribbon(
-                    agent.x + math.cos(a0) * r, agent.z + math.sin(a0) * r,
-                    agent.x + math.cos(a1) * r, agent.z + math.sin(a1) * r,
-                    0.045, hw, col,
-                )
-
-        # 2. Movement trail (smooth ribbon quads)
         if (world.show_trails or is_sel) and len(agent.trail) > 1:
             pts = list(agent.trail)
-            step = 1 if is_sel else 2
-            sub_pts = pts[::step]
+            sub_pts = pts if is_sel else pts[::2]
             if sub_pts[-1] != pts[-1]:
                 sub_pts.append(pts[-1])
             n = len(sub_pts)
-            tint = (1.0, 0.34, 0.22) if agent.species == "predator" else (0.30, 0.92, 1.0)
-            base_c = renderer.meadow_color(agent.x, agent.z, world.pond, lighting)
-            hw = 0.085 if is_sel else 0.045
+            r, g, b = (1.0, 0.34, 0.22) if agent.species == "predator" else (0.30, 0.92, 1.0)
+            hw = 0.08 if is_sel else 0.045
             for i in range(n - 1):
-                fade = (i + 1) / n
-                col = _blend_rgb(base_c, tint, (0.92 if is_sel else 0.55) * fade)
-                _draw_ground_ribbon(sub_pts[i][0], sub_pts[i][1], sub_pts[i + 1][0], sub_pts[i + 1][1], 0.05, hw, col)
+                alpha = (0.85 if is_sel else 0.38) * ((i + 1) / n)
+                dx, dz = sub_pts[i + 1][0] - sub_pts[i][0], sub_pts[i + 1][1] - sub_pts[i][1]
+                length = math.hypot(dx, dz)
+                if length < 1e-5:
+                    continue
+                nx, nz = -dz / length * hw, dx / length * hw
+                glColor4f(r, g, b, alpha)
+                glVertex3f(sub_pts[i][0] - nx, 0.055, sub_pts[i][1] - nz)
+                glVertex3f(sub_pts[i][0] + nx, 0.055, sub_pts[i][1] + nz)
+                glVertex3f(sub_pts[i + 1][0] + nx, 0.055, sub_pts[i + 1][1] + nz)
+                glVertex3f(sub_pts[i + 1][0] - nx, 0.055, sub_pts[i + 1][1] - nz)
 
-        # 3. Pulsing selection ring + live target sightline
         if is_sel:
             pulse = 1.0 + 0.08 * math.sin(world.elapsed_time * 5.0)
             r_in = agent.radius * 1.72 * pulse
             r_out = agent.radius * 1.92 * pulse
-            glColor3f(1.0, 0.95, 0.22)
-            segs = 20
-            for i in range(segs):
-                a0 = 2.0 * math.pi * i / segs
-                a1 = 2.0 * math.pi * (i + 1) / segs
+            glColor4f(1.0, 0.95, 0.22, 0.95)
+            for i in range(20):
+                a0 = 2.0 * math.pi * i / 20
+                a1 = 2.0 * math.pi * (i + 1) / 20
                 c0, s0 = math.cos(a0), math.sin(a0)
                 c1, s1 = math.cos(a1), math.sin(a1)
                 glVertex3f(agent.x + c0 * r_in, 0.06, agent.z + s0 * r_in)
@@ -232,10 +207,9 @@ def draw_vision_and_trails(world, lighting):
                     _draw_ground_ribbon(agent.x, agent.z, f.x, f.z, 0.07, 0.07, (1.0, 0.88, 0.22))
     glEnd()
 
+    glDisable(GL_BLEND)
 
-# ---------------------------------------------------------------------------
-# 2D HUD Dashboard (Strictly gluOrtho2D + GL_QUADS + GLUT_BITMAP_HELVETICA_18)
-# ---------------------------------------------------------------------------
+
 def _draw_text(x, y, text, color=(1.0, 1.0, 1.0)):
     glColor3f(*color)
     glRasterPos2f(x, y)
@@ -260,10 +234,10 @@ def _draw_panel(x, y, w, h, bg=(0.07, 0.10, 0.14), border=(0.38, 0.62, 0.50)):
 
 def _draw_2d_segment(x0, y0, x1, y1, thickness, color):
     dx, dy = x1 - x0, y1 - y0
-    l = math.hypot(dx, dy)
-    if l < 1e-4:
+    length = math.hypot(dx, dy)
+    if length < 1e-4:
         return
-    nx, ny = -dy / l * (thickness * 0.5), dx / l * (thickness * 0.5)
+    nx, ny = -dy / length * (thickness * 0.5), dx / length * (thickness * 0.5)
     glColor3f(*color)
     glVertex3f(x0 - nx, y0 - ny, 0.0)
     glVertex3f(x0 + nx, y0 + ny, 0.0)
@@ -279,9 +253,7 @@ def _draw_mini_graph(x, y, w, h, series_list, title, y_min=None, y_max=None):
     gw, gh = w - 20, h - 38
     _draw_rect(gx, gy, gw, gh, (0.04, 0.06, 0.09))
 
-    all_vals = []
-    for _, values, _ in series_list:
-        all_vals.extend(values)
+    all_vals = [v for values, _ in series_list for v in values]
     if len(all_vals) < 2:
         return
 
@@ -295,7 +267,7 @@ def _draw_mini_graph(x, y, w, h, series_list, title, y_min=None, y_max=None):
         zy = gy + ((0.0 - lo) / (hi - lo)) * gh
         _draw_2d_segment(gx, zy, gx + gw, zy, 1.0, (0.25, 0.30, 0.35))
 
-    for _, values, color in series_list:
+    for values, color in series_list:
         n = len(values)
         if n < 2:
             continue
@@ -309,7 +281,6 @@ def _draw_mini_graph(x, y, w, h, series_list, title, y_min=None, y_max=None):
 
 
 def draw_dashboard(world, rl_system, win_w, win_h):
-    """Draws 2D ecosystem stats, RL Q-learning monitor, live graphs, and selected agent inspector."""
     glMatrixMode(GL_PROJECTION)
     glPushMatrix()
     glLoadIdentity()
@@ -322,7 +293,7 @@ def draw_dashboard(world, rl_system, win_w, win_h):
     avg_pred_e = sum(p.energy for p in world.predators) / max(1, len(world.predators))
     avg_prey_e = sum(p.energy for p in world.prey) / max(1, len(world.prey))
 
-    # --- Top-Left: Ecosystem Overview Panel ---
+    # Top-left status panel
     pw, ph = 605, 132
     px, py = 10, win_h - ph - 10
     _draw_panel(px, py, pw, ph)
@@ -334,7 +305,7 @@ def draw_dashboard(world, rl_system, win_w, win_h):
     _draw_text(px + 10, py + ph - 96, f"Spawn[1-3]+RClick: {world.spawn_mode.upper()} | Follow[F]:{'ON' if world.follow_selected else 'OFF'} | Day[L]:{'ON' if world.day_cycle_enabled else 'OFF'}", (1.0, 0.90, 0.50))
     _draw_text(px + 10, py + ph - 120, "[Space]Pause [+/-]Spd [WASD/Arrows]Cam [V/T/H]UI [R]Reset [K]RL", (0.74, 0.84, 0.88))
 
-    # --- Top-Right: RL Q-Learning Monitor ---
+    # Top-right RL panel
     rw, rh = 365, 148
     rx, ry = win_w - rw - 10, win_h - rh - 10
     _draw_panel(rx, ry, rw, rh, border=(0.42, 0.68, 0.88))
@@ -353,18 +324,15 @@ def draw_dashboard(world, rl_system, win_w, win_h):
     _draw_text(rx + 10, ry + rh - 118, f"Deer [Wolf Front]: {r_threat}", (0.52, 0.96, 0.72))
     _draw_text(rx + 10, ry + rh - 140, f"Deer [Food Front]: {r_food}", (0.52, 0.96, 0.72))
 
-    # --- Bottom-Right: Population & RL Reward Charts ---
+    # Bottom-right graphs
     gw, gh = 285, 102
     gx = win_w - gw - 10
-    preds = [p[0] for p in world.pop_history]
-    preys = [p[1] for p in world.pop_history]
-    foods = [p[2] for p in world.pop_history]
     _draw_mini_graph(
         gx, 10, gw, gh,
         [
-            ("Pred", preds, (1.0, 0.35, 0.25)),
-            ("Prey", preys, (0.35, 0.88, 1.0)),
-            ("Food", foods, (0.35, 0.92, 0.42)),
+            ([p[0] for p in world.pop_history], (1.0, 0.35, 0.25)),
+            ([p[1] for p in world.pop_history], (0.35, 0.88, 1.0)),
+            ([p[2] for p in world.pop_history], (0.35, 0.92, 0.42)),
         ],
         "POPULATION (R:W B:D G:F)",
         y_min=0.0,
@@ -372,13 +340,13 @@ def draw_dashboard(world, rl_system, win_w, win_h):
     _draw_mini_graph(
         gx, 10 + gh + 10, gw, gh - 4,
         [
-            ("Pred R", list(rl_system.predator_policy.reward_history), (1.0, 0.45, 0.30)),
-            ("Prey R", list(rl_system.prey_policy.reward_history), (0.45, 0.95, 0.75)),
+            (list(rl_system.predator_policy.reward_history), (1.0, 0.45, 0.30)),
+            (list(rl_system.prey_policy.reward_history), (0.45, 0.95, 0.75)),
         ],
         "RL REWARD TREND",
     )
 
-    # --- Bottom-Left: Selected Agent Inspector ---
+    # Bottom-left selected animal inspector
     if world.selected_agent:
         a = world.selected_agent
         iw, ih = 510, 108

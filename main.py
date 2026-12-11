@@ -1,5 +1,5 @@
-# main.py — Entry point, camera, pure-Python ray picking, and simulation loop
-# Strictly uses only OpenGL/GLU/GLUT functions present in 3D_OpenGL_Intro.py.
+import ctypes
+import ctypes.wintypes
 import math
 import sys
 import time
@@ -14,26 +14,36 @@ from rl_brain import EcosystemRL
 import perception_and_ui
 import renderer
 
-# Global simulation objects
 world = WorldState()
 rl_system = EcosystemRL()
 
-# Camera state (orbital 3D camera)
 fovY = 45.0
 cam_target_x = 0.0
 cam_target_z = 0.0
 cam_distance = 36.0
 cam_pitch_deg = 42.0
 cam_yaw_deg = 0.0
-camera_pos = (0.0, 24.0, 27.0)
 
-# Timing & key debounce state
+win_w = config.WINDOW_WIDTH
+win_h = config.WINDOW_HEIGHT
+_window_hwnd = None
 _last_frame_time = None
 _last_toggle_time = {}
 
 
+def _sync_window_size():
+    """Updates win_w and win_h to match the current window client area when resized or maximized."""
+    global win_w, win_h
+    if _window_hwnd and sys.platform == "win32":
+        rect = ctypes.wintypes.RECT()
+        if ctypes.windll.user32.GetClientRect(_window_hwnd, ctypes.byref(rect)):
+            w = rect.right - rect.left
+            h = rect.bottom - rect.top
+            if w > 0 and h > 0:
+                win_w, win_h = w, h
+
+
 def _get_camera_vectors():
-    """Computes current (cam_pos, cam_target) from orbital parameters."""
     pitch = math.radians(cam_pitch_deg)
     yaw = math.radians(cam_yaw_deg)
     horiz = cam_distance * math.cos(pitch)
@@ -44,15 +54,13 @@ def _get_camera_vectors():
 
 
 def screen_to_ground(mx, my):
-    """Pure-Python ray-plane intersection from 2D mouse pixel (mx, my) to ground (y = 0)."""
+    _sync_window_size()
     cam_pos, cam_target = _get_camera_vectors()
     fwd, right, up = renderer.compute_camera_basis(cam_pos, cam_target)
 
-    w = float(config.WINDOW_WIDTH)
-    h = float(config.WINDOW_HEIGHT)
-    aspect = w / h
-    ndc_x = (2.0 * mx / w) - 1.0
-    ndc_y = 1.0 - (2.0 * my / h)
+    aspect = float(win_w) / float(max(1, win_h))
+    ndc_x = (2.0 * mx / float(max(1, win_w))) - 1.0
+    ndc_y = 1.0 - (2.0 * my / float(max(1, win_h)))
     tan_half = math.tan(math.radians(fovY * 0.5))
 
     rx = fwd[0] + ndc_x * tan_half * aspect * right[0] + ndc_y * tan_half * up[0]
@@ -68,10 +76,6 @@ def screen_to_ground(mx, my):
 
 
 def step_simulation(dt):
-    """
-    Runs one heartbeat of the ecosystem:
-      See -> Think -> Move & Collide -> Hunt -> Energy & Food -> See -> Learn -> Cleanup -> Effects
-    """
     perception_and_ui.update_perception(world)
     actions = rl_system.decide_actions(world)
 
@@ -94,15 +98,11 @@ def step_simulation(dt):
 
 
 def setupCamera():
-    """Configures perspective projection and gluLookAt view (matching 3D_OpenGL_Intro.py)."""
-    global camera_pos
     cam_pos, cam_target = _get_camera_vectors()
-    camera_pos = cam_pos
 
     glMatrixMode(GL_PROJECTION)
     glLoadIdentity()
-    aspect = float(config.WINDOW_WIDTH) / float(config.WINDOW_HEIGHT)  # 1000 / 800 = 1.25
-    gluPerspective(fovY, aspect, 0.5, 220.0)
+    gluPerspective(fovY, float(win_w) / float(max(1, win_h)), 0.5, 220.0)
 
     glMatrixMode(GL_MODELVIEW)
     glLoadIdentity()
@@ -115,8 +115,9 @@ def setupCamera():
 
 
 def showScreen():
-    """Display function: clears buffers, sets up camera, draws 3D world and 2D HUD."""
     global cam_target_x, cam_target_z
+
+    _sync_window_size()
 
     if world.follow_selected and world.selected_agent is not None:
         cam_target_x += (world.selected_agent.x - cam_target_x) * 0.14
@@ -124,7 +125,7 @@ def showScreen():
 
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
     glLoadIdentity()
-    glViewport(0, 0, config.WINDOW_WIDTH, config.WINDOW_HEIGHT)
+    glViewport(0, 0, win_w, win_h)
 
     cam_pos, cam_target = setupCamera()
 
@@ -132,17 +133,16 @@ def showScreen():
         world,
         cam_pos,
         cam_target,
-        config.WINDOW_WIDTH,
-        config.WINDOW_HEIGHT,
+        win_w,
+        win_h,
         ground_overlay_fn=perception_and_ui.draw_vision_and_trails,
     )
-    perception_and_ui.draw_dashboard(world, rl_system, config.WINDOW_WIDTH, config.WINDOW_HEIGHT)
+    perception_and_ui.draw_dashboard(world, rl_system, win_w, win_h)
 
     glutSwapBuffers()
 
 
 def idle():
-    """Continuous idle callback (matches 3D_OpenGL_Intro.py) driving real-time simulation."""
     global _last_frame_time
     now = time.perf_counter()
     if _last_frame_time is None:
@@ -160,17 +160,14 @@ def idle():
 
 
 def _can_toggle(key_name, cooldown=0.18):
-    """Prevents OS key auto-repeat from double-flipping toggle keys like Space."""
     now = time.perf_counter()
-    prev = _last_toggle_time.get(key_name, 0.0)
-    if now - prev < cooldown:
+    if now - _last_toggle_time.get(key_name, 0.0) < cooldown:
         return False
     _last_toggle_time[key_name] = now
     return True
 
 
 def keyboardListener(key, x, y):
-    """Handles keyboard controls for simulation speed, pause, toggles, pan, orbit, and spawn mode."""
     global cam_target_x, cam_target_z, cam_yaw_deg, cam_distance
 
     yaw = math.radians(cam_yaw_deg)
@@ -249,7 +246,6 @@ def keyboardListener(key, x, y):
 
 
 def specialKeyListener(key, x, y):
-    """Handles arrow keys for camera orbit (Left/Right) and tilt pitch (Up/Down)."""
     global cam_yaw_deg, cam_pitch_deg
     if key == GLUT_KEY_LEFT:
         cam_yaw_deg = (cam_yaw_deg - 6.0) % 360.0
@@ -262,7 +258,6 @@ def specialKeyListener(key, x, y):
 
 
 def mouseListener(button, state, x, y):
-    """Left-click inspects an animal; right-click spawns Food/Prey/Predator; scroll zooms."""
     global cam_distance
 
     if button == 3 and state == GLUT_DOWN:
@@ -298,6 +293,7 @@ def mouseListener(button, state, x, y):
 
 
 def main():
+    global _window_hwnd
     renderer.init_renderer()
 
     glutInit()
@@ -305,6 +301,10 @@ def main():
     glutInitWindowSize(config.WINDOW_WIDTH, config.WINDOW_HEIGHT)
     glutInitWindowPosition(0, 0)
     glutCreateWindow(config.WINDOW_TITLE)
+
+    if sys.platform == "win32":
+        title_str = config.WINDOW_TITLE.decode("utf-8", errors="ignore")
+        _window_hwnd = ctypes.windll.user32.GetActiveWindow() or ctypes.windll.user32.FindWindowW(None, title_str)
 
     glutDisplayFunc(showScreen)
     glutKeyboardFunc(keyboardListener)
