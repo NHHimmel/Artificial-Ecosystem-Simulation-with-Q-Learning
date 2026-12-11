@@ -1,8 +1,8 @@
 # All configurations in one file
-# Window settings
-WINDOW_WIDTH = 1280
+# Window settings (matches 3D_OpenGL_Intro.py 1000x800, aspect = 1.25)
+WINDOW_WIDTH = 1000
 WINDOW_HEIGHT = 800
-WINDOW_TITLE = b"Artificial Ecosystem Simulation - 3D Mesh & RL"
+WINDOW_TITLE = b"Artificial Ecosystem Simulation"
 FPS = 60
 
 # World dimensions (ground lies on the X-Z plane, Y is up)
@@ -57,5 +57,5 @@ RL_EXPLORATION_MIN = 0.06        # Floor exploration rate (6% random)
 RL_EXPLORATION_DECAY = 0.99982   # Per-update decay for observable convergence
 
 # Visual & particle settings
-MAX_PARTICLES = 260
-GRASS_PATCH_COUNT = 55
+MAX_PARTICLES = 180
+GRASS_PATCH_COUNT = 32

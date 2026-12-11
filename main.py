@@ -1,6 +1,8 @@
-# main.py — Entry point, orbital/follow camera, lighting, simulation loop, and input handling
+# main.py — Entry point, camera, pure-Python ray picking, and simulation loop
+# Strictly uses only OpenGL/GLU/GLUT functions present in 3D_OpenGL_Intro.py.
 import math
 import sys
+import time
 from OpenGL.GL import *
 from OpenGL.GLU import *
 from OpenGL.GLUT import *
@@ -16,52 +18,53 @@ import renderer
 world = WorldState()
 rl_system = EcosystemRL()
 
-# Camera state (orbital angled 3D view)
+# Camera state (orbital 3D camera)
+fovY = 45.0
 cam_target_x = 0.0
 cam_target_z = 0.0
 cam_distance = 36.0
 cam_pitch_deg = 42.0
 cam_yaw_deg = 0.0
+camera_pos = (0.0, 24.0, 27.0)
 
-# Mouse state
-win_w, win_h = config.WINDOW_WIDTH, config.WINDOW_HEIGHT
-is_dragging = False
-drag_moved = False
-last_mouse_x, last_mouse_y = 0, 0
-cached_modelview = None
-cached_projection = None
-cached_viewport = None
+# Timing & key debounce state
+_last_frame_time = None
+_last_toggle_time = {}
 
 
-def init():
-    glClearColor(0.45, 0.68, 0.88, 1.0)
-    glEnable(GL_DEPTH_TEST)
-    glEnable(GL_LIGHTING)
-    glEnable(GL_LIGHT0)
-    glEnable(GL_LIGHT1)
-    glEnable(GL_NORMALIZE)
-    glShadeModel(GL_SMOOTH)
-    glEnable(GL_COLOR_MATERIAL)
-    glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
-
-    # Pre-generate (if needed) and load all Wavefront .obj/.mtl meshes into display lists
-    renderer.init_renderer(world)
+def _get_camera_vectors():
+    """Computes current (cam_pos, cam_target) from orbital parameters."""
+    pitch = math.radians(cam_pitch_deg)
+    yaw = math.radians(cam_yaw_deg)
+    horiz = cam_distance * math.cos(pitch)
+    cx = cam_target_x + horiz * math.sin(yaw)
+    cy = cam_distance * math.sin(pitch)
+    cz = cam_target_z + horiz * math.cos(yaw)
+    return (cx, cy, cz), (cam_target_x, 0.5, cam_target_z)
 
 
 def screen_to_ground(mx, my):
-    """Converts a 2D mouse click into a 3D (x, z) point on the ground plane (y = 0)."""
-    if cached_modelview is None:
+    """Pure-Python ray-plane intersection from 2D mouse pixel (mx, my) to ground (y = 0)."""
+    cam_pos, cam_target = _get_camera_vectors()
+    fwd, right, up = renderer.compute_camera_basis(cam_pos, cam_target)
+
+    w = float(config.WINDOW_WIDTH)
+    h = float(config.WINDOW_HEIGHT)
+    aspect = w / h
+    ndc_x = (2.0 * mx / w) - 1.0
+    ndc_y = 1.0 - (2.0 * my / h)
+    tan_half = math.tan(math.radians(fovY * 0.5))
+
+    rx = fwd[0] + ndc_x * tan_half * aspect * right[0] + ndc_y * tan_half * up[0]
+    ry = fwd[1] + ndc_x * tan_half * aspect * right[1] + ndc_y * tan_half * up[1]
+    rz = fwd[2] + ndc_x * tan_half * aspect * right[2] + ndc_y * tan_half * up[2]
+
+    if abs(ry) < 1e-6:
         return None
-    gl_y = cached_viewport[3] - my
-    near_pt = gluUnProject(mx, gl_y, 0.0, cached_modelview, cached_projection, cached_viewport)
-    far_pt = gluUnProject(mx, gl_y, 1.0, cached_modelview, cached_projection, cached_viewport)
-    dy = far_pt[1] - near_pt[1]
-    if abs(dy) < 1e-6:
+    t = -cam_pos[1] / ry
+    if t <= 0.0:
         return None
-    t = -near_pt[1] / dy
-    gx = near_pt[0] + t * (far_pt[0] - near_pt[0])
-    gz = near_pt[2] + t * (far_pt[2] - near_pt[2])
-    return gx, gz
+    return cam_pos[0] + t * rx, cam_pos[2] + t * rz
 
 
 def step_simulation(dt):
@@ -90,114 +93,163 @@ def step_simulation(dt):
         world.time_of_day = (world.time_of_day + dt * 0.012) % 1.0
 
 
-def display():
-    global cached_modelview, cached_projection, cached_viewport, cam_target_x, cam_target_z
+def setupCamera():
+    """Configures perspective projection and gluLookAt view (matching 3D_OpenGL_Intro.py)."""
+    global camera_pos
+    cam_pos, cam_target = _get_camera_vectors()
+    camera_pos = cam_pos
 
-    # Smoothly follow selected agent when Follow Camera [F] is enabled
+    glMatrixMode(GL_PROJECTION)
+    glLoadIdentity()
+    aspect = float(config.WINDOW_WIDTH) / float(config.WINDOW_HEIGHT)  # 1000 / 800 = 1.25
+    gluPerspective(fovY, aspect, 0.5, 220.0)
+
+    glMatrixMode(GL_MODELVIEW)
+    glLoadIdentity()
+    gluLookAt(
+        cam_pos[0], cam_pos[1], cam_pos[2],
+        cam_target[0], cam_target[1], cam_target[2],
+        0.0, 1.0, 0.0,
+    )
+    return cam_pos, cam_target
+
+
+def showScreen():
+    """Display function: clears buffers, sets up camera, draws 3D world and 2D HUD."""
+    global cam_target_x, cam_target_z
+
     if world.follow_selected and world.selected_agent is not None:
         cam_target_x += (world.selected_agent.x - cam_target_x) * 0.14
         cam_target_z += (world.selected_agent.z - cam_target_z) * 0.14
 
-    renderer.apply_lighting(world)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-
-    glMatrixMode(GL_PROJECTION)
     glLoadIdentity()
-    gluPerspective(45.0, win_w / max(1, win_h), 0.5, 220.0)
+    glViewport(0, 0, config.WINDOW_WIDTH, config.WINDOW_HEIGHT)
 
-    glMatrixMode(GL_MODELVIEW)
-    glLoadIdentity()
-    pitch = math.radians(cam_pitch_deg)
-    yaw = math.radians(cam_yaw_deg)
-    horiz = cam_distance * math.cos(pitch)
-    cam_x = cam_target_x + horiz * math.sin(yaw)
-    cam_y = cam_distance * math.sin(pitch)
-    cam_z = cam_target_z + horiz * math.cos(yaw)
-    gluLookAt(cam_x, cam_y, cam_z, cam_target_x, 0.5, cam_target_z, 0.0, 1.0, 0.0)
+    cam_pos, cam_target = setupCamera()
 
-    # Re-apply directional lights in view space so sun stays anchored in world space
-    renderer.apply_lighting(world)
-
-    # Cache matrices so mouse clicks can find ground coordinates
-    cached_modelview = glGetDoublev(GL_MODELVIEW_MATRIX)
-    cached_projection = glGetDoublev(GL_PROJECTION_MATRIX)
-    cached_viewport = glGetIntegerv(GL_VIEWPORT)
-
-    renderer.draw_world(world)
-    perception_and_ui.draw_vision_and_trails(world)
-    perception_and_ui.draw_dashboard(world, rl_system, win_w, win_h)
+    renderer.draw_world(
+        world,
+        cam_pos,
+        cam_target,
+        config.WINDOW_WIDTH,
+        config.WINDOW_HEIGHT,
+        ground_overlay_fn=perception_and_ui.draw_vision_and_trails,
+    )
+    perception_and_ui.draw_dashboard(world, rl_system, config.WINDOW_WIDTH, config.WINDOW_HEIGHT)
 
     glutSwapBuffers()
 
 
-def timer_loop(_value):
-    if not world.paused:
-        base_dt = 1.0 / config.FPS
+def idle():
+    """Continuous idle callback (matches 3D_OpenGL_Intro.py) driving real-time simulation."""
+    global _last_frame_time
+    now = time.perf_counter()
+    if _last_frame_time is None:
+        _last_frame_time = now
+    dt = min(0.05, now - _last_frame_time)
+    _last_frame_time = now
+
+    if not world.paused and dt > 0.0:
         sub_steps = max(1, int(round(world.sim_speed)))
-        step_dt = (base_dt * world.sim_speed) / sub_steps
+        step_dt = (dt * world.sim_speed) / sub_steps
         for _ in range(sub_steps):
             step_simulation(step_dt)
 
     glutPostRedisplay()
-    glutTimerFunc(int(1000 / config.FPS), timer_loop, 0)
 
 
-def reshape(w, h):
-    global win_w, win_h
-    win_w, win_h = max(1, w), max(1, h)
-    glViewport(0, 0, win_w, win_h)
+def _can_toggle(key_name, cooldown=0.18):
+    """Prevents OS key auto-repeat from double-flipping toggle keys like Space."""
+    now = time.perf_counter()
+    prev = _last_toggle_time.get(key_name, 0.0)
+    if now - prev < cooldown:
+        return False
+    _last_toggle_time[key_name] = now
+    return True
 
 
-def keyboard(key, _x, _y):
-    global cam_yaw_deg, cam_pitch_deg, cam_distance
+def keyboardListener(key, x, y):
+    """Handles keyboard controls for simulation speed, pause, toggles, pan, orbit, and spawn mode."""
+    global cam_target_x, cam_target_z, cam_yaw_deg, cam_distance
+
+    yaw = math.radians(cam_yaw_deg)
+    pan_step = 1.6
+    fwd_x, fwd_z = -math.sin(yaw), -math.cos(yaw)
+    right_x, right_z = math.cos(yaw), -math.sin(yaw)
 
     if key == b" ":
-        world.paused = not world.paused
+        if _can_toggle("space"):
+            world.paused = not world.paused
     elif key in (b"r", b"R"):
-        world.reset()
+        if _can_toggle("reset"):
+            world.reset()
     elif key in (b"k", b"K"):
-        rl_system.reset()
-        world.reset()
+        if _can_toggle("reset_rl"):
+            rl_system.reset()
+            world.reset()
     elif key in (b"+", b"="):
         world.sim_speed = min(6.0, world.sim_speed + 0.5)
     elif key in (b"-", b"_"):
         world.sim_speed = max(0.5, world.sim_speed - 0.5)
     elif key in (b"v", b"V"):
-        world.show_vision = not world.show_vision
+        if _can_toggle("vision"):
+            world.show_vision = not world.show_vision
     elif key in (b"t", b"T"):
-        world.show_trails = not world.show_trails
+        if _can_toggle("trails"):
+            world.show_trails = not world.show_trails
     elif key in (b"h", b"H"):
-        world.show_health_bars = not world.show_health_bars
+        if _can_toggle("bars"):
+            world.show_health_bars = not world.show_health_bars
     elif key in (b"f", b"F"):
-        world.follow_selected = not world.follow_selected
-        if world.follow_selected and world.selected_agent is None and world.all_agents():
-            world.selected_agent = world.predators[0] if world.predators else world.prey[0]
-            cam_distance = min(cam_distance, 18.0)
+        if _can_toggle("follow"):
+            world.follow_selected = not world.follow_selected
+            if world.follow_selected and world.selected_agent is None and world.all_agents():
+                world.selected_agent = world.predators[0] if world.predators else world.prey[0]
+                cam_distance = min(cam_distance, 18.0)
     elif key in (b"l", b"L"):
-        world.day_cycle_enabled = not world.day_cycle_enabled
+        if _can_toggle("day"):
+            world.day_cycle_enabled = not world.day_cycle_enabled
+    elif key in (b"w", b"W"):
+        world.follow_selected = False
+        cam_target_x += fwd_x * pan_step
+        cam_target_z += fwd_z * pan_step
+    elif key in (b"s", b"S"):
+        world.follow_selected = False
+        cam_target_x -= fwd_x * pan_step
+        cam_target_z -= fwd_z * pan_step
+    elif key in (b"a", b"A"):
+        world.follow_selected = False
+        cam_target_x -= right_x * pan_step
+        cam_target_z -= right_z * pan_step
+    elif key in (b"d", b"D"):
+        world.follow_selected = False
+        cam_target_x += right_x * pan_step
+        cam_target_z += right_z * pan_step
     elif key in (b"q", b"Q"):
         cam_yaw_deg = (cam_yaw_deg - 6.0) % 360.0
     elif key in (b"e", b"E"):
         cam_yaw_deg = (cam_yaw_deg + 6.0) % 360.0
-    elif key in (b"w", b"W"):
-        cam_pitch_deg = min(82.0, cam_pitch_deg + 4.0)
-    elif key in (b"s", b"S"):
-        cam_pitch_deg = max(16.0, cam_pitch_deg - 4.0)
     elif key == b"[":
         cam_distance = max(10.0, cam_distance - 2.5)
     elif key == b"]":
-        cam_distance = min(88.0, cam_distance + 2.5)
+        cam_distance = min(82.0, cam_distance + 2.5)
     elif key == b"1":
         world.spawn_mode = "food"
     elif key == b"2":
         world.spawn_mode = "prey"
     elif key == b"3":
         world.spawn_mode = "predator"
-    elif key == b"\x1b":  # Escape key
+    elif key == b"\x1b":
         sys.exit(0)
 
+    limit = config.WORLD_HALF_SIZE + 5.0
+    cam_target_x = max(-limit, min(limit, cam_target_x))
+    cam_target_z = max(-limit, min(limit, cam_target_z))
 
-def special_keys(key, _x, _y):
+
+def specialKeyListener(key, x, y):
+    """Handles arrow keys for camera orbit (Left/Right) and tilt pitch (Up/Down)."""
     global cam_yaw_deg, cam_pitch_deg
     if key == GLUT_KEY_LEFT:
         cam_yaw_deg = (cam_yaw_deg - 6.0) % 360.0
@@ -209,35 +261,27 @@ def special_keys(key, _x, _y):
         cam_pitch_deg = max(16.0, cam_pitch_deg - 4.0)
 
 
-def mouse_click(button, state, x, y):
-    global is_dragging, drag_moved, last_mouse_x, last_mouse_y, cam_distance
+def mouseListener(button, state, x, y):
+    """Left-click inspects an animal; right-click spawns Food/Prey/Predator; scroll zooms."""
+    global cam_distance
 
-    # Mouse scroll zoom (FreeGLUT buttons 3 & 4)
     if button == 3 and state == GLUT_DOWN:
         cam_distance = max(10.0, cam_distance - 3.0)
         return
     elif button == 4 and state == GLUT_DOWN:
-        cam_distance = min(88.0, cam_distance + 3.0)
+        cam_distance = min(82.0, cam_distance + 3.0)
         return
 
-    if button == GLUT_LEFT_BUTTON:
-        if state == GLUT_DOWN:
-            is_dragging = True
-            drag_moved = False
-            last_mouse_x, last_mouse_y = x, y
-        elif state == GLUT_UP:
-            is_dragging = False
-            # If the user clicked without dragging, select the nearest agent
-            if not drag_moved:
-                pt = screen_to_ground(x, y)
-                if pt:
-                    gx, gz = pt
-                    closest, best_d = None, 2.8
-                    for a in world.all_agents():
-                        d = math.hypot(a.x - gx, a.z - gz)
-                        if d < best_d:
-                            best_d, closest = d, a
-                    world.selected_agent = closest
+    if button == GLUT_LEFT_BUTTON and state == GLUT_DOWN:
+        pt = screen_to_ground(x, y)
+        if pt:
+            gx, gz = pt
+            closest, best_d = None, 2.8
+            for a in world.all_agents():
+                d = math.hypot(a.x - gx, a.z - gz)
+                if d < best_d:
+                    best_d, closest = d, a
+            world.selected_agent = closest
 
     elif button == GLUT_RIGHT_BUTTON and state == GLUT_DOWN:
         pt = screen_to_ground(x, y)
@@ -253,41 +297,20 @@ def mouse_click(button, state, x, y):
                     world.predators.append(Agent("predator", gx, gz, generation=world.max_generation))
 
 
-def mouse_drag(x, y):
-    global last_mouse_x, last_mouse_y, cam_target_x, cam_target_z, drag_moved
-    if is_dragging:
-        dx = x - last_mouse_x
-        dy = y - last_mouse_y
-        if abs(dx) > 2 or abs(dy) > 2:
-            drag_moved = True
-            world.follow_selected = False
-        pan_scale = cam_distance * 0.0018
-        yaw = math.radians(cam_yaw_deg)
-        # Pan aligned to current camera orbit angle
-        right_x, right_z = math.cos(yaw), -math.sin(yaw)
-        fwd_x, fwd_z = math.sin(yaw), math.cos(yaw)
-        cam_target_x -= (dx * right_x + dy * fwd_x) * pan_scale
-        cam_target_z -= (dx * right_z + dy * fwd_z) * pan_scale
-        limit = config.WORLD_HALF_SIZE + 6.0
-        cam_target_x = max(-limit, min(limit, cam_target_x))
-        cam_target_z = max(-limit, min(limit, cam_target_z))
-        last_mouse_x, last_mouse_y = x, y
-
-
 def main():
-    glutInit(sys.argv)
-    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA | GLUT_DEPTH)
+    renderer.init_renderer()
+
+    glutInit()
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH)
     glutInitWindowSize(config.WINDOW_WIDTH, config.WINDOW_HEIGHT)
+    glutInitWindowPosition(0, 0)
     glutCreateWindow(config.WINDOW_TITLE)
 
-    init()
-    glutDisplayFunc(display)
-    glutReshapeFunc(reshape)
-    glutKeyboardFunc(keyboard)
-    glutSpecialFunc(special_keys)
-    glutMouseFunc(mouse_click)
-    glutMotionFunc(mouse_drag)
-    glutTimerFunc(16, timer_loop, 0)
+    glutDisplayFunc(showScreen)
+    glutKeyboardFunc(keyboardListener)
+    glutSpecialFunc(specialKeyListener)
+    glutMouseFunc(mouseListener)
+    glutIdleFunc(idle)
 
     glutMainLoop()
 
