@@ -1,0 +1,17 @@
+# Material library for predator_leg
+
+newmtl fur_leg
+Ka 0.2030 0.0700 0.0420
+Kd 0.5800 0.2000 0.1200
+Ks 0.1000 0.0800 0.0800
+Ns 16.00
+d 1.0
+illum 2
+
+newmtl paw
+Ka 0.0630 0.0420 0.0350
+Kd 0.1800 0.1200 0.1000
+Ks 0.1500 0.1500 0.1500
+Ns 24.00
+d 1.0
+illum 2

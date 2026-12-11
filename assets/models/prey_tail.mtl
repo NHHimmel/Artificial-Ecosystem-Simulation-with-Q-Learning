@@ -1,0 +1,17 @@
+# Material library for prey_tail
+
+newmtl fawn_coat
+Ka 0.2660 0.1960 0.1120
+Kd 0.7600 0.5600 0.3200
+Ks 0.1000 0.0800 0.0800
+Ns 14.00
+d 1.0
+illum 2
+
+newmtl fawn_belly
+Ka 0.3360 0.3325 0.3220
+Kd 0.9600 0.9500 0.9200
+Ks 0.0800 0.0800 0.0800
+Ns 12.00
+d 1.0
+illum 2
