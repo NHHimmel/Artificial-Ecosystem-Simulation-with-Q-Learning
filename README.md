@@ -45,4 +45,4 @@ You can adjust population limits, movement speeds, vision ranges, and learning s
 
 ## Graphics
 
-The simulation builds its 3D models in Python and uses NumPy for lighting and depth sorting. Vision cones use RGB colors and quadrilaterals. The renderer also uses `GL_TRIANGLES` for models, water, and shadows, and the dashboard uses `GLUT_BITMAP_HELVETICA_12` for small text. These two constants are absent from the course template.
+The simulation builds its 3D models in Python and uses NumPy for lighting and depth sorting. Vision cones use RGB colors and quadrilaterals. The renderer also uses `GL_TRIANGLES` for models, water, and shadows, and the dashboard uses `GLUT_BITMAP_HELVETICA_12` for small text. 
