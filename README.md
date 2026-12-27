@@ -10,18 +10,26 @@ An interactive 3D Computer Graphics simulation of a self-sustaining predator-pre
 - **Articulated & Environmental Animations** (`physics.py`, `renderer.py`):
   - Diagonal trot vs. bounding gallop gait when sprinting, turn banking, head target-tracking, deer grazing dip, wolf capture lunge, tail motion, wind sway, particles, and optional day/sunset/night cycle (`[L]`).
 - **Reinforcement Learning (Q-Learning) with Live Monitor** (`rl_brain.py`, `perception_and_ui.py`):
-  - Shared species Q-tables for Predators and Prey with decaying exploration (`epsilon`) and shaped feedback.
+  - Shared species Q-tables for Predators and Prey with decaying exploration (`random_move_chance`) and shaped feedback.
   - Live **RL Q-Learning Monitor**, **RL Reward Trend**, **Population History Graph**, and **Selected Agent Inspector**.
+
+## Reading the dashboard
+
+- **Hunting success** shows captures divided by completed hunts. A wolf starts a chase when it sees prey. Catching a deer counts as a success, including an unexpected catch at close range. Losing sight of all deer for one simulation second or starving during a chase counts as a miss. The dashboard shows `--` until the first hunt ends.
+- **Energy** drops by 0.42 per unit traveled. Sprinting covers more ground per second. Turning in place costs nothing. Reproduction still has a separate energy cost.
+- **Health** starts at 100. Once energy runs out, each additional unit traveled costs 10 health. Eating restores both health and energy. A captured deer or an animal at zero health dies.
+- **Vision range** is the distance an animal can see in world units. Select a wolf or deer to see its own range, viewing angle, health and energy. The vision cones tint the meadow using the template's RGB colors and quads.
+- **Movement** follows a gradual turn near the fence and the pond. New animals and bushes need open ground.
 
 ## How to Run
 
-From `e:\Artificial Ecosystem Simulation`:
+From the repository folder, run the following in PowerShell with Python and NumPy installed.
 
 ```powershell
-.\.venv\Scripts\python.exe main.py
+python main.py
 ```
 
-*(Or `uv run python main.py`.)*
+You can also run `uv run python main.py`.
 
 ## Controls
 

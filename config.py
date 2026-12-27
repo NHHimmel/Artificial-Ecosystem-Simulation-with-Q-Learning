@@ -3,6 +3,7 @@ WINDOW_HEIGHT = 800
 WINDOW_TITLE = b"Artificial Ecosystem Simulation"
 FPS = 60
 
+# The meadow runs from -25 to 25 on both ground axes.
 WORLD_HALF_SIZE = 25.0
 
 INITIAL_PREY = 14
@@ -20,17 +21,22 @@ FOOD_RADIUS = 0.50
 
 PREY_SPEED = 5.6
 PREDATOR_SPEED = 5.95
-TURN_SPEED = 3.4
+TURN_SPEED = 3.4  # Maximum turn in radians per second
 SPRINT_MULTIPLIER = 1.45
 
+# Vision distances use world units. Angles here are in degrees.
 PREY_VISION_RANGE = 12.0
 PREY_VISION_ANGLE = 145.0
 PREDATOR_VISION_RANGE = 14.5
 PREDATOR_VISION_ANGLE = 85.0
 
 MAX_ENERGY = 100.0
-ENERGY_DRAIN_PER_SEC = 2.4
-SPRINT_ENERGY_EXTRA = 2.2
+ENERGY_PER_UNIT = 0.42  # Walking and sprinting cost the same per unit traveled.
+MAX_HEALTH = 100.0
+# Once energy runs out, an animal can travel another 10 units at full health.
+HEALTH_LOSS_PER_UNIT = 10.0
+HUNT_LOST_SECONDS = 1.0  # A brief glance away does not end a chase.
+POND_BANK = 0.2  # Leave room for the ripples along the water's edge.
 FOOD_ENERGY_GAIN = 38.0
 CAPTURE_ENERGY_GAIN = 55.0
 FOOD_SPAWN_INTERVAL = 1.0
@@ -40,11 +46,12 @@ REPRODUCTION_ENERGY_THRESHOLD = 90.0
 REPRODUCTION_COST = 42.0
 REPRODUCTION_COOLDOWN = 14.0
 
-RL_LEARNING_RATE = 0.16
-RL_DISCOUNT = 0.94
-RL_EXPLORATION_START = 0.35
-RL_EXPLORATION_MIN = 0.06
-RL_EXPLORATION_DECAY = 0.99982
+# Each species starts by trying random moves, then relies more on past rewards.
+LEARNING_RATE = 0.16
+FUTURE_REWARD_WEIGHT = 0.94
+INITIAL_RANDOM_MOVE_CHANCE = 0.35
+MIN_RANDOM_MOVE_CHANCE = 0.06
+RANDOM_MOVE_DECAY = 0.99982
 
 MAX_PARTICLES = 180
 GRASS_PATCH_COUNT = 32
